@@ -33,7 +33,7 @@ CFLAGS += -DTITLE_ID=\"$(TITLE_ID)\"
 
 SOURCE := srv.c cmd.c notify.c io.c self.c sha256.c
 SOURCE += main-prospero.c cmd-prospero.c self-prospero.c
-SOURCE += io-freebsd.c
+SOURCE += io-freebsd.c io-prospero.c
 
 all: ftpsrv-ps5.elf ftpsrv-ps5-install.elf
 

@@ -1,4 +1,4 @@
-# Reproducible ftpsrv PS5 build: docker buildx build --build-arg VERSION_TAG=v0.21.1-nefarius.1 --output type=local,dest=dist .
+# Reproducible ftpsrv PS5 build: docker buildx build --build-arg VERSION_TAG=v0.22-nefarius.1 --output type=local,dest=dist .
 # Produces dist/ftpsrv-ps5.elf, dist/ftpsrv-ps5-install.elf and dist/SHA256SUMS.
 
 ARG SDK_VERSION=v0.45
