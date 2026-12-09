@@ -11,6 +11,7 @@ GNU General Public License for more details.
 You should have received a copy of the GNU General Public License
 along with this program.  If not, see <http://www.gnu.org/licenses/>.  */
 
+#include <dlfcn.h>
 #include <errno.h>
 #include <pthread.h>
 #include <stdint.h>
@@ -28,7 +29,21 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.  */
 #define BFS_ALIGNMENT 0x10000
 #define BFS_WRITE_BATCH (4 * IO_COPY_BUFSIZE)
 
-int sceFsBfsExtendFile(int fd, off_t size);
+typedef int (*sceFsBfsExtendFile_fn)(int fd, off_t size);
+
+static sceFsBfsExtendFile_fn sceFsBfsExtendFile;
+static pthread_once_t bfs_extend_once = PTHREAD_ONCE_INIT;
+
+
+static void
+io_bfs_resolve_extend(void) {
+  void *lib = dlopen("libSceFsInternalForVsh.sprx", RTLD_LAZY);
+  if(!lib) {
+    return;
+  }
+
+  sceFsBfsExtendFile = (sceFsBfsExtendFile_fn)dlsym(lib, "sceFsBfsExtendFile");
+}
 
 
 struct io_bfs_upload {
@@ -74,6 +89,8 @@ int
 io_bfs_prepare(int fd, bool from_start) {
   struct stat st;
 
+  pthread_once(&bfs_extend_once, io_bfs_resolve_extend);
+
   if(fstat(fd, &st) || !S_ISREG(st.st_mode) || !io_bfs_is_internal(fd)) {
     return 0;
   }
@@ -113,14 +130,18 @@ io_bfs_write_batch(io_bfs_upload_t *upload) {
   }
 
   // Reserve only bytes that have already arrived on the data connection.
+  // Restore the write offset afterwards: sceFsBfsExtendFile can move it.
   if(upload->preallocate && aligned) {
-    if(sceFsBfsExtendFile(fd, off + aligned)) {
-      if(ftruncate(fd, off)) {
+    if(!sceFsBfsExtendFile || sceFsBfsExtendFile(fd, off + aligned)) {
+      if(sceFsBfsExtendFile && ftruncate(fd, off)) {
 	return -1;
       }
       upload->preallocate = false;
     } else {
       reserved = off + aligned;
+    }
+    if(lseek(fd, off, SEEK_SET) < 0) {
+      return -1;
     }
   }
 
@@ -178,11 +199,13 @@ io_bfs_upload_start(int fd, int data_fd) {
     return NULL;
   }
 
+  pthread_once(&bfs_extend_once, io_bfs_resolve_extend);
+
   upload->fd = fd;
   upload->data_fd = data_fd;
   upload->buffer = upload->storage;
   upload->pending = upload->storage + BFS_WRITE_BATCH;
-  upload->preallocate = true;
+  upload->preallocate = sceFsBfsExtendFile != NULL;
 
   if(pthread_mutex_init(&upload->mutex, NULL)) {
     goto fail;

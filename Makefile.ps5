@@ -38,7 +38,7 @@ SOURCE += io-freebsd.c io-prospero.c
 all: ftpsrv-ps5.elf ftpsrv-ps5-install.elf
 
 ftpsrv-ps5.elf: $(SOURCE)
-	$(CC) $(CFLAGS) -o $@ $^ -lSceFsInternalForVsh
+	$(CC) $(CFLAGS) -o $@ $^
 
 ftpsrv-ps5-install.elf: install-ps5.c $(ASSETS)
 	$(CC) $(CFLAGS) -o $@ $< -lSceIpmi -lSceAppInstUtil
