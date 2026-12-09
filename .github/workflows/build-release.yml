@@ -61,6 +61,7 @@ jobs:
             dist/SHA256SUMS
           generate_release_notes: true
           fail_on_unmatched_files: true
+          prerelease: ${{ contains(github.ref_name, '-rc.') }}
           body: |
             Fork build of [ps5-payload-dev/ftpsrv](https://github.com/ps5-payload-dev/ftpsrv) master (v0.22 plus the
             kernel offsets for 14.00 to 14.23).
