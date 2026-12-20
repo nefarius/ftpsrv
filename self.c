@@ -30,6 +30,42 @@ along with this program; see the file COPYING. If not, see
 #include "self.h"
 #include "sha256.h"
 
+#ifdef __ORBIS__
+extern int _openat(int fd, const char *path, int flags, ...);
+#endif
+
+
+static int
+self_openat(int dirfd, const char *name, int flags) {
+#ifdef __ORBIS__
+  return _openat(dirfd, name, flags);
+#else
+  return openat(dirfd, name, flags);
+#endif
+}
+
+
+static int
+self_fstatat(int dirfd, const char *name, struct stat *st) {
+#ifdef __ORBIS__
+  int fd;
+  int rc;
+  int saved;
+
+  fd = _openat(dirfd, name, O_RDONLY | O_NONBLOCK);
+  if(fd < 0) {
+    return -1;
+  }
+  rc = fstat(fd, st);
+  saved = errno;
+  close(fd);
+  errno = saved;
+  return rc;
+#else
+  return fstatat(dirfd, name, st, 0);
+#endif
+}
+
 
 /**
  * A global lock that address race conditions that may occur when
@@ -259,26 +295,42 @@ self_probe_at(int dirfd, const char *name, size_t *elf_size) {
     *elf_size = 0;
   }
 
-  if(fstatat(dirfd, name, &st, 0)) {
+  if(self_fstatat(dirfd, name, &st)) {
     return -1;
   }
   if(!S_ISREG(st.st_mode) || (size_t)st.st_size < sizeof(head)) {
     return 0;
   }
 
-  fd = openat(dirfd, name, O_RDONLY);
+  fd = self_openat(dirfd, name, O_RDONLY | O_NONBLOCK);
   if(fd < 0) {
     return -1;
   }
 
-  n = read(fd, &head, sizeof(head));
-  if(n < 0) {
-    int saved = errno;
-    close(fd);
-    errno = saved;
-    return -1;
+  {
+    size_t got = 0;
+
+    while(got < sizeof(head)) {
+      n = read(fd, (char *)&head + got, sizeof(head) - got);
+      if(n < 0) {
+	if(errno == EINTR) {
+	  continue;
+	}
+	{
+	  int saved = errno;
+	  close(fd);
+	  errno = saved;
+	  return -1;
+	}
+      }
+      if(!n) {
+	close(fd);
+	return 0;
+      }
+      got += (size_t)n;
+    }
   }
-  if(n != (ssize_t)sizeof(head) || !self_magic_ok(head.magic)) {
+  if(!self_magic_ok(head.magic)) {
     close(fd);
     return 0;
   }

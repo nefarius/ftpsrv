@@ -199,6 +199,7 @@ ftp_ctrl_fill(ftp_env_t *env) {
 int
 ftp_readline(ftp_env_t *env, char *buf, size_t bufsize) {
   size_t position = 0;
+  int pending_cr = 0;
 
   if(!bufsize) {
     errno = EINVAL;
@@ -217,12 +218,27 @@ ftp_readline(ftp_env_t *env, char *buf, size_t bufsize) {
 
     unsigned char c = (unsigned char)env->ctrlbuf[env->ctrl_pos++];
 
-    if(c == '\n') {
-      if(position && buf[position - 1] == '\r') {
-	position--;
+    if(pending_cr) {
+      if(c == '\n') {
+	buf[position] = '\0';
+	return 1;
       }
+      if(position + 1 >= bufsize) {
+	buf[bufsize - 1] = '\0';
+	return -2;
+      }
+      buf[position++] = '\r';
+      pending_cr = 0;
+    }
+
+    if(c == '\n') {
       buf[position] = '\0';
       return 1;
+    }
+
+    if(c == '\r') {
+      pending_cr = 1;
+      continue;
     }
 
     if(position + 1 >= bufsize) {

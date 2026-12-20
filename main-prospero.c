@@ -115,6 +115,9 @@ terminate_existing(void) {
     }
 
     if(!(kill(pid, 0) && errno == ESRCH)) {
+      if(find_pid("ftpsrv.elf") != pid) {
+        continue;
+      }
       if(kill(pid, SIGKILL) && errno != ESRCH) {
         FTP_LOG_PERROR("kill");
         return -1;

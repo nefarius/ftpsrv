@@ -874,6 +874,9 @@ ftp_cmd_MLST(ftp_env_t *env, const char *arg) {
   size_t elf_size;
   const char *name;
 
+  if(!arg[0]) {
+    arg = env->cwd;
+  }
   if(ftp_stat_path(env, arg, pathbuf, sizeof(pathbuf), &st)) {
     return 0;
   }
@@ -1164,12 +1167,22 @@ ftp_cmd_RETR(ftp_env_t *env, const char* arg) {
   if(stat(path, &st)) {
     return ftp_perror(env);
   }
-  if(S_ISDIR(st.st_mode)) {
+  if(!S_ISREG(st.st_mode)) {
     return ftp_active_printf(env, "550 Not a regular file\r\n");
   }
 
-  if((fd=open(path, O_RDONLY, 0)) < 0) {
+  if((fd=open(path, O_RDONLY | O_NONBLOCK, 0)) < 0) {
     return ftp_perror(env);
+  }
+  if(fstat(fd, &st)) {
+    int saved = errno;
+    close(fd);
+    errno = saved;
+    return ftp_perror(env);
+  }
+  if(!S_ISREG(st.st_mode)) {
+    close(fd);
+    return ftp_active_printf(env, "550 Not a regular file\r\n");
   }
 
   if(env->self2elf && self_is_valid(path) == 1) {
