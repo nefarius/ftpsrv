@@ -34,3 +34,7 @@ clean:
 test: $(ELF)
 	./$^
 
+check: $(ELF)
+	$(MAKE) -C tests/c test
+	python3 tests/test_ftp.py
+
