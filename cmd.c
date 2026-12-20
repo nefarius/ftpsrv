@@ -844,7 +844,7 @@ ftp_list_dir(ftp_env_t *env, const char *dirpath, int machine) {
   char timebuf[20];
   char modebuf[20];
   char line[PATH_MAX + 128];
-  char batch[FTP_LIST_BATCH];
+  char *batch;
   struct tm tm;
   DIR *dir;
   int err;
@@ -864,14 +864,22 @@ ftp_list_dir(ftp_env_t *env, const char *dirpath, int machine) {
     return err;
   }
 
+  if(!(batch=malloc(FTP_LIST_BATCH))) {
+    err = ftp_perror(env);
+    closedir(dir);
+    return err;
+  }
+
   if(ftp_data_open(env)) {
     err = ftp_data_unavailable(env);
+    free(batch);
     closedir(dir);
     return err;
   }
 
   if(ftp_active_printf(env, "150 Opening data transfer\r\n")) {
     ftp_data_close(env);
+    free(batch);
     closedir(dir);
     return -1;
   }
@@ -905,6 +913,7 @@ ftp_list_dir(ftp_env_t *env, const char *dirpath, int machine) {
     if(linelen < 0 || (size_t)linelen >= sizeof(line) ||
        ftp_list_append(env, batch, &used, line, (size_t)linelen)) {
       ftp_data_close(env);
+      free(batch);
       closedir(dir);
       return -1;
     }
@@ -912,9 +921,12 @@ ftp_list_dir(ftp_env_t *env, const char *dirpath, int machine) {
 
   if(ftp_list_flush(env, batch, &used)) {
     ftp_data_close(env);
+    free(batch);
     closedir(dir);
     return -1;
   }
+
+  free(batch);
 
   if(ftp_data_close(env)) {
     err = ftp_perror(env);
