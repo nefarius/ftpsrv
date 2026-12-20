@@ -1,0 +1,15 @@
+---
+description: C daemon changes keep memory, FTP, BFS, and Companion contracts safe
+alwaysApply: false
+globs: "*.{c,h}"
+---
+
+# C daemon safety
+
+- Bound control-line reads, reject overlong commands, and keep path results inside `PATH_MAX`.
+- Close every accepted or connected descriptor on failure. Treat fd `0` as a valid descriptor.
+- Set data-socket buffers before `listen` or `connect`. Time out idle control sessions and stalled data transfers.
+- Keep Companion commands working: `CWD` then `MLSD`, `STOR`/`RETR`/`APPE`, `RNFR`/`RNTO`, `DELE`, `MKD`, `CHMOD`.
+- Internal SSD `STOR`/`APPE`/`RNTO` must keep the durability flush. Resolve `sceFsBfsExtendFile` at runtime.
+- `SIGTERM` stops the listener and drains clients. Do not call `exit()` from `KILL`.
+- Host tests live in `tests/c` and `tests/test_ftp.py`. Run `make -f Makefile.linux check` after C changes.

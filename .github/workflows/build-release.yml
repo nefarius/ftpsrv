@@ -11,9 +11,21 @@ permissions:
   contents: write
 
 jobs:
+  test:
+    name: Host tests
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Host C tests and FTP protocol suite
+        run: make -f Makefile.linux check
+
   build:
     name: Build ftpsrv-ps5.elf
     runs-on: ubuntu-24.04
+    needs: test
 
     steps:
       - name: Checkout
@@ -69,10 +81,10 @@ jobs:
             - Internal SSD FTP uploads call `sceFsBfsExtendFile` and overlap reception with disk writes
               (upstream PR [#34](https://github.com/ps5-payload-dev/ftpsrv/pull/34)). `sceFsBfsExtendFile` is resolved
               with `dlopen`/`dlsym` so a missing `libSceFsInternalForVsh` export does not prevent `ftpsrv` from starting.
-              BFS preallocation stays enabled by default for a new empty file on the internal SSD.
-            - Internal SSD `STOR`, `APPE`, and `RNTO` flush the file and its parent directory, and a `SIGTERM` handoff
-              lets a replacement `ftpsrv.elf` take over without a reboot.
+              Offset-zero `STOR` on the internal SSD uses that path for both new and overwritten files.
+            - Internal SSD `STOR`, `APPE`, and `RNTO` flush the file and its parent directory. A `SIGTERM` handoff
+              stops the listener, wakes idle sessions, and waits briefly for in-flight transfers before exit.
 
-            Built reproducibly with the Dockerfile (ps5-payload-sdk v0.45).
+            Built with `-O2` in the Dockerfile (ps5-payload-sdk v0.45). Host tests run before the PS5 build.
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
