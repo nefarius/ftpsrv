@@ -818,6 +818,26 @@ ftp_list_append(ftp_env_t *env, char *batch, size_t *used, const char *line, siz
 
 
 static int
+ftp_list_stat(int dfd, const char *dirpath, const char *name, struct stat *st) {
+#ifdef __ORBIS__
+  char path[PATH_MAX];
+  int n;
+
+  (void)dfd;
+  n = snprintf(path, sizeof(path), "%s/%s", dirpath, name);
+  if(n < 0 || (size_t)n >= sizeof(path)) {
+    errno = ENAMETOOLONG;
+    return -1;
+  }
+  return stat(path, st);
+#else
+  (void)dirpath;
+  return fstatat(dfd, name, st, 0);
+#endif
+}
+
+
+static int
 ftp_list_dir(ftp_env_t *env, const char *dirpath, int machine) {
   struct dirent *ent;
   struct stat statbuf;
@@ -857,7 +877,7 @@ ftp_list_dir(ftp_env_t *env, const char *dirpath, int machine) {
   }
 
   while((ent=readdir(dir))) {
-    if(fstatat(dfd, ent->d_name, &statbuf, 0) != 0) {
+    if(ftp_list_stat(dfd, dirpath, ent->d_name, &statbuf) != 0) {
       continue;
     }
 
