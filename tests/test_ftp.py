@@ -168,6 +168,7 @@ def main() -> int:
         listing = transfer_download(ftp, "LIST").decode()
         check("hello.txt" in listing, "LIST lists hello.txt")
         expect(ftp.cmd("MLST hello.txt"), "250", "MLST")
+        expect(ftp.cmd("MLST"), "250", "MLST without a path uses cwd")
         expect(ftp.cmd("MDTM hello.txt"), "213", "MDTM")
         expect(ftp.cmd("SIZE hello.txt"), "213", "SIZE")
 
@@ -199,6 +200,15 @@ def main() -> int:
         ftp.send("RETR dir")
         expect(ftp.reply(), "550", "RETR directory rejected")
         data_sock.close()
+
+        fifo = work / "pipe"
+        os.mkfifo(fifo)
+        ftp.sock.settimeout(2)
+        data_sock = ftp.pasv()
+        ftp.send("RETR pipe")
+        expect(ftp.reply(), "550", "RETR FIFO rejected")
+        data_sock.close()
+        ftp.sock.settimeout(5)
 
         # PASV peer check / bounce: PORT to a different address is rejected.
         expect(ftp.cmd("PORT 1,2,3,4,4,5"), "500", "PORT bounce rejected")
@@ -243,11 +253,11 @@ def main() -> int:
                 proc.wait(timeout=6)
             except subprocess.TimeoutExpired:
                 proc.kill()
-        for child in work.rglob("*"):
-            if child.is_file() or child.is_symlink():
-                child.unlink()
-            elif child.is_dir():
+        for child in sorted(work.rglob("*"), reverse=True):
+            if child.is_dir() and not child.is_symlink():
                 child.rmdir()
+            else:
+                child.unlink()
         work.rmdir()
 
     if failures:

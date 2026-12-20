@@ -85,6 +85,17 @@ test_readline(void) {
   CHECK(ftp_readline(&env, line, sizeof(line)) == 1 && !strcmp(line, "CWD /"),
 	"ftp_readline returns the second buffered line");
 
+  {
+    char maxline[FTP_MAX_LINE + 3];
+    memset(maxline, 'C', FTP_MAX_LINE);
+    maxline[FTP_MAX_LINE] = '\r';
+    maxline[FTP_MAX_LINE + 1] = '\n';
+    CHECK(write(sv[1], maxline, FTP_MAX_LINE + 2) == FTP_MAX_LINE + 2,
+	  "write a maximum-length CRLF line");
+    CHECK(ftp_readline(&env, line, sizeof(line)) == 1 && strlen(line) == FTP_MAX_LINE,
+	  "ftp_readline accepts a maximum-length CRLF line");
+  }
+
   memset(longline, 'A', sizeof(longline) - 1);
   longline[sizeof(longline) - 1] = '\0';
   CHECK(write(sv[1], longline, sizeof(longline) - 1) == (ssize_t)(sizeof(longline) - 1),
