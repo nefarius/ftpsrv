@@ -2,3 +2,5 @@
 *.elf
 *.o
 dist/
+tests/c/build/
+tests/ftpsrv-host.log
