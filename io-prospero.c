@@ -129,11 +129,8 @@ io_bfs_prepare(int fd, bool from_start) {
   if(!from_start) {
     return 0;
   }
-  if(fstat(fd, &st)) {
-    return -1;
-  }
 
-  return st.st_size == 0;
+  return 1;
 }
 
 
@@ -171,6 +168,7 @@ io_bfs_write_batch(io_bfs_upload_t *upload) {
     if(reserved) {
       off_t written = lseek(fd, 0, SEEK_CUR);
       if(written < 0 || (written < reserved && ftruncate(fd, written))) {
+	errno = err;
 	return -1;
       }
     }
@@ -273,6 +271,28 @@ io_bfs_submit(io_bfs_upload_t *upload) {
     return -1;
   }
   return 0;
+}
+
+
+ssize_t
+io_bfs_upload_recv(io_bfs_upload_t *upload, int data_fd) {
+  size_t room;
+  ssize_t n;
+
+  if(!upload) {
+    errno = EINVAL;
+    return -1;
+  }
+
+  room = BFS_WRITE_BATCH - upload->buffered;
+  n = recv(data_fd, upload->buffer + upload->buffered, room, 0);
+  if(n > 0) {
+    upload->buffered += (size_t)n;
+    if(upload->buffered == BFS_WRITE_BATCH && io_bfs_submit(upload)) {
+      return -1;
+    }
+  }
+  return n;
 }
 
 
@@ -585,23 +605,40 @@ io_bfs_rename(const char *oldpath, const char *newpath, int *sync_failed) {
     return -1;
   }
 
-  if(renameat(src_dirfd, src_base, dst_dirfd, dst_base)) {
+  {
+    struct stat src_st;
+    struct stat dst_st;
+    int same_dir = 0;
+
+    if(!fstat(src_dirfd, &src_st) && !fstat(dst_dirfd, &dst_st) &&
+       src_st.st_dev == dst_st.st_dev && src_st.st_ino == dst_st.st_ino) {
+      same_dir = 1;
+      close(dst_dirfd);
+      dst_dirfd = src_dirfd;
+    }
+
+    if(renameat(src_dirfd, src_base, dst_dirfd, dst_base)) {
+      saved = errno;
+      close(src_dirfd);
+      if(!same_dir) {
+	close(dst_dirfd);
+      }
+      errno = saved;
+      return -1;
+    }
+
+    err = io_bfs_sync_dirfd(src_dirfd);
     saved = errno;
+    if(!err && !same_dir) {
+      err = io_bfs_sync_dirfd(dst_dirfd);
+      saved = errno;
+    }
+
     close(src_dirfd);
-    close(dst_dirfd);
-    errno = saved;
-    return -1;
+    if(!same_dir) {
+      close(dst_dirfd);
+    }
   }
-
-  err = io_bfs_sync_dirfd(src_dirfd);
-  saved = errno;
-  if(!err) {
-    err = io_bfs_sync_dirfd(dst_dirfd);
-    saved = errno;
-  }
-
-  close(src_dirfd);
-  close(dst_dirfd);
 
   if(err) {
     *sync_failed = 1;

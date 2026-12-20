@@ -143,6 +143,12 @@ int ftp_data_close(ftp_env_t *env);
 
 
 /**
+ * Allocate the per-session transfer buffer on first use.
+ **/
+int ftp_ensure_readbuf(ftp_env_t *env);
+
+
+/**
  * Read one control-connection line into buf.
  * Returns 1 on a complete line, 0 on EOF, -1 on I/O error, -2 if the line is too long.
  **/

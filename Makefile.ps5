@@ -28,7 +28,7 @@ TITLE_ID    := BREW10001
 ASSETS      := assets/param.json assets/icon0.png assets/websrv.html
 ASSETS      += assets/xterm.min.js assets/xterm.min.css ftpsrv-ps5.elf
 
-CFLAGS := -Wall -Werror -DVERSION_TAG=\"$(VERSION_TAG)\" -I.
+CFLAGS := -O2 -Wall -Wextra -Werror -DVERSION_TAG=\"$(VERSION_TAG)\" -I.
 CFLAGS += -DTITLE_ID=\"$(TITLE_ID)\"
 
 SOURCE := srv.c cmd.c notify.c io.c self.c sha256.c

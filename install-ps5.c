@@ -92,6 +92,9 @@ int
 main(int argc, char *argv[]) {
   int err;
 
+  (void)argc;
+  (void)argv;
+
   if((err=sceAppInstUtilInitialize())) {
     printf("sceAppInstUtilInitialize: error 0x%08X\n", err);
     return -1;

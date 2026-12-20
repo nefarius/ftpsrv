@@ -26,15 +26,23 @@ along with this program; see the file COPYING. If not, see
 #include "srv.h"
 
 
+static void
+on_stop(int sig) {
+  (void)sig;
+  ftp_stop();
+}
+
+
 int
 main(int argc, char* argv[]) {
   uint16_t port = 2121;
   int notify_user = 1;
+  int bind_loopback = 0;
   int c;
   char *end = NULL;
   long parsed;
 
-  while((c=getopt(argc, argv, "p:h")) != -1) {
+  while((c=getopt(argc, argv, "p:lbh")) != -1) {
     switch(c) {
     case 'p':
       errno = 0;
@@ -46,23 +54,42 @@ main(int argc, char* argv[]) {
       port = (uint16_t)parsed;
       break;
 
+    case 'l':
+    case 'b':
+      bind_loopback = 1;
+      break;
+
     case 'h':
     default:
-      printf("usage: %s [-p PORT]\n", argv[0]);
+      printf("usage: %s [-p PORT] [-l]\n", argv[0]);
       puts("");
       printf("options:");
       printf("    -p PORT    Bind the socket server to the given PORT (default: 2121)\n");
+      printf("    -l         Allow serving when only a loopback address is present\n");
       return 1;
     }
   }
 
   signal(SIGPIPE, SIG_IGN);
 
-  while(1) {
+  if(ftp_stop_init()) {
+    FTP_LOG_PERROR("pipe");
+    return 1;
+  }
+
+  signal(SIGTERM, on_stop);
+  signal(SIGINT, on_stop);
+  ftp_set_bind_loopback(bind_loopback);
+
+  while(!ftp_stop_requested()) {
     ftp_serve(port, notify_user);
     notify_user = 0;
-    sleep(3);
+    if(!ftp_stop_requested()) {
+      sleep(3);
+    }
   }
+
+  ftp_drain_clients(4000);
 
   return 0;
 }

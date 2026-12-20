@@ -34,6 +34,7 @@ along with this program; see the file COPYING. If not, see
  **/
 int
 ftp_cmd_MTRW(ftp_env_t *env, const char* arg) {
+  (void)arg;
   struct iovec iov_preinst[] = {
     IOVEC_ENTRY("from"),      IOVEC_ENTRY("/dev/da0x0.crypt"),
     IOVEC_ENTRY("fspath"),    IOVEC_ENTRY("/preinst"),
