@@ -30,6 +30,7 @@ along with this program; see the file COPYING. If not, see
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "cmd.h"
@@ -39,8 +40,17 @@ along with this program; see the file COPYING. If not, see
 #include "srv.h"
 
 
+#define FTP_MAX_CLIENTS 32
+#define FTP_CTRL_IDLE_MS 300000
+#define FTP_CLIENT_DRAIN_MS 4000
+
 static int stop_pipe[2] = {-1, -1};
 static volatile sig_atomic_t stop_flag = 0;
+static int bind_loopback = 0;
+static int banner_printed = 0;
+static pthread_mutex_t client_mutex = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t client_cond = PTHREAD_COND_INITIALIZER;
+static int client_count = 0;
 
 
 int
@@ -84,6 +94,56 @@ ftp_stop(void) {
 int
 ftp_stop_requested(void) {
   return stop_flag != 0;
+}
+
+
+int
+ftp_stop_fd(void) {
+  return stop_pipe[0];
+}
+
+
+void
+ftp_set_bind_loopback(int enable) {
+  bind_loopback = enable;
+}
+
+
+static void
+ftp_client_remove(void) {
+  pthread_mutex_lock(&client_mutex);
+  if(client_count > 0) {
+    client_count--;
+  }
+  pthread_cond_broadcast(&client_cond);
+  pthread_mutex_unlock(&client_mutex);
+}
+
+
+int
+ftp_drain_clients(int timeout_ms) {
+  struct timespec ts;
+  int rc = 0;
+
+  if(clock_gettime(CLOCK_REALTIME, &ts)) {
+    return -1;
+  }
+  ts.tv_sec += timeout_ms / 1000;
+  ts.tv_nsec += (long)(timeout_ms % 1000) * 1000000L;
+  if(ts.tv_nsec >= 1000000000L) {
+    ts.tv_sec += 1;
+    ts.tv_nsec -= 1000000000L;
+  }
+
+  pthread_mutex_lock(&client_mutex);
+  while(client_count > 0) {
+    rc = pthread_cond_timedwait(&client_cond, &client_mutex, &ts);
+    if(rc) {
+      break;
+    }
+  }
+  pthread_mutex_unlock(&client_mutex);
+  return client_count == 0 ? 0 : -1;
 }
 
 
@@ -175,6 +235,38 @@ ftp_ctrl_fill(ftp_env_t *env) {
   }
 
   while(1) {
+    struct pollfd pfds[2];
+    nfds_t nfds = 1;
+    int rc;
+
+    pfds[0].fd = env->active_fd;
+    pfds[0].events = POLLIN;
+    pfds[0].revents = 0;
+    if(stop_pipe[0] >= 0) {
+      pfds[1].fd = stop_pipe[0];
+      pfds[1].events = POLLIN;
+      pfds[1].revents = 0;
+      nfds = 2;
+    }
+
+    rc = poll(pfds, nfds, FTP_CTRL_IDLE_MS);
+    if(rc < 0) {
+      if(errno == EINTR) {
+	continue;
+      }
+      return -1;
+    }
+    if(rc == 0) {
+      errno = ETIMEDOUT;
+      return -1;
+    }
+    if(nfds == 2 && (pfds[1].revents & (POLLIN | POLLHUP | POLLERR))) {
+      return 0;
+    }
+    if(!(pfds[0].revents & (POLLIN | POLLHUP | POLLERR))) {
+      continue;
+    }
+
     n = read(env->active_fd, env->ctrlbuf + env->ctrl_len,
 	     sizeof(env->ctrlbuf) - env->ctrl_len);
     if(n < 0) {
@@ -184,7 +276,7 @@ ftp_ctrl_fill(ftp_env_t *env) {
       return -1;
     }
     if(!n) {
-      return env->ctrl_len ? 0 : 0;
+      return 0;
     }
     env->ctrl_len += (size_t)n;
     return 0;
@@ -329,13 +421,9 @@ ftp_thread(void *args) {
     FTP_LOG_PERROR("setsockopt");
   }
 
+  env.readbuf = NULL;
   env.readbuf_size = IO_COPY_BUFSIZE;
-  if(!(env.readbuf=malloc(env.readbuf_size))) {
-    FTP_LOG_PERROR("malloc");
-    running = 0;
-  } else {
-    running = !ftp_greet(&env);
-  }
+  running = !ftp_greet(&env);
 
   while(running) {
     rc = ftp_readline(&env, line, sizeof(line));
@@ -373,6 +461,8 @@ ftp_thread(void *args) {
     free(env.readbuf);
   }
 
+  ftp_client_remove();
+
   pthread_exit(NULL);
 
   return NULL;
@@ -398,17 +488,20 @@ ftp_serve(uint16_t port, int notify_user) {
     return 0;
   }
 
-  puts(".-------------------------------------------------------------.");
-  puts("|  __   _                                             _    __ |");
-  puts("| / _| | |_   _ __    ___   _ __  __   __       ___  | |  / _||");
-  puts("|| |_  | __| | '_ \\  / __| | '__| \\ \\ / /      / _ \\ | | | |_ |");
-  puts("||  _| | |_  | |_) | \\__ \\ | |     \\ V /   _  |  __/ | | |  _||");
-  puts("||_|    \\__| | .__/  |___/ |_|      \\_/   (_)  \\___| |_| |_|  |");
-  puts("|            |_|                                              |");
-  printf("| %-16s  https://github.com/ps5-payload-dev/ftpsrv |\n", VERSION_TAG);
-  puts("'-------------------------------------------------------------'");
-  puts("");
-  printf("Compiled at %s %s, running on port %d\n", __DATE__, __TIME__, port);
+  if(!banner_printed) {
+    puts(".-------------------------------------------------------------.");
+    puts("|  __   _                                             _    __ |");
+    puts("| / _| | |_   _ __    ___   _ __  __   __       ___  | |  / _||");
+    puts("|| |_  | __| | '_ \\  / __| | '__| \\ \\ / /      / _ \\ | | | |_ |");
+    puts("||  _| | |_  | |_) | \\__ \\ | |     \\ V /   _  |  __/ | | |  _||");
+    puts("||_|    \\__| | .__/  |___/ |_|      \\_/   (_)  \\___| |_| |_|  |");
+    puts("|            |_|                                              |");
+    printf("| %-16s  https://github.com/ps5-payload-dev/ftpsrv |\n", VERSION_TAG);
+    puts("'-------------------------------------------------------------'");
+    puts("");
+    printf("Compiled at %s %s, running on port %d\n", __DATE__, __TIME__, port);
+    banner_printed = 1;
+  }
 
   if(getifaddrs(&ifaddr) == -1) {
     FTP_LOG_PERROR("getifaddrs");
@@ -425,8 +518,8 @@ ftp_serve(uint16_t port, int notify_user) {
       continue;
     }
 
-    // skip localhost
-    if(!strncmp("lo", ifa->ifa_name, 2)) {
+    // skip localhost unless a host test build asked to bind it
+    if(!bind_loopback && !strncmp("lo", ifa->ifa_name, 2)) {
       continue;
     }
 
@@ -447,7 +540,7 @@ ftp_serve(uint16_t port, int notify_user) {
 
   freeifaddrs(ifaddr);
 
-  if(ifaddr_wait) {
+  if(ifaddr_wait && !bind_loopback) {
     return 0;
   }
 
@@ -535,10 +628,21 @@ ftp_serve(uint16_t port, int notify_user) {
       continue;
     }
 
+    pthread_mutex_lock(&client_mutex);
+    if(client_count >= FTP_MAX_CLIENTS) {
+      pthread_mutex_unlock(&client_mutex);
+      io_nwrite(connfd, "421 Too many connections\r\n", 26);
+      close(connfd);
+      continue;
+    }
+    client_count++;
+    pthread_mutex_unlock(&client_mutex);
+
     if(!pthread_create(&trd, NULL, ftp_thread, (void*)(intptr_t)connfd)) {
       pthread_detach(trd);
     } else {
       close(connfd);
+      ftp_client_remove();
     }
   }
 

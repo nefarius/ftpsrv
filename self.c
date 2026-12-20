@@ -174,8 +174,8 @@ zeropad(int fd, off_t off, off_t len) {
 
   for(off_t i=st.st_size; i<off+len; i+=IO_COPY_BUFSIZE) {
     n = IO_COPY_BUFSIZE;
-    if(i+n > off+len) {
-      n = off+len-i;
+    if(i + (off_t)n > off+len) {
+      n = (size_t)(off+len-i);
     }
     if(io_pwrite(fd, buf, n, i)) {
       free(buf);

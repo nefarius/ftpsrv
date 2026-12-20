@@ -107,7 +107,7 @@ terminate_existing(void) {
       return -1;
     }
 
-    for(int i=0; i<15; i++) {
+    for(int i=0; i<25; i++) {
       usleep(200000);
       if(kill(pid, 0) && errno == ESRCH) {
         break;
@@ -202,6 +202,8 @@ main(int argc, char* argv[]) {
       sleep(3);
     }
   }
+
+  ftp_drain_clients(4000);
 
   return EXIT_SUCCESS;
 }

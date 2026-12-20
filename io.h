@@ -85,6 +85,7 @@ int io_bfs_prepare(int fd, bool from_start);
  **/
 io_bfs_upload_t *io_bfs_upload_start(int fd, int data_fd);
 int io_bfs_upload_write(io_bfs_upload_t *upload, int fd, const void *buf, size_t size);
+ssize_t io_bfs_upload_recv(io_bfs_upload_t *upload, int data_fd);
 
 /**
  * Drain accepted data, verify its length and release the writer.

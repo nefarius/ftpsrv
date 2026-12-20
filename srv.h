@@ -22,3 +22,6 @@ int ftp_serve(uint16_t port, int notify_user);
 int ftp_stop_init(void);
 void ftp_stop(void);
 int ftp_stop_requested(void);
+int ftp_stop_fd(void);
+void ftp_set_bind_loopback(int enable);
+int ftp_drain_clients(int timeout_ms);
