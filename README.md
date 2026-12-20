@@ -16,10 +16,11 @@ FTP server for a jailbroken PlayStation 5. It listens on port 2121.
 
 On top of upstream [v0.23](https://github.com/ps5-payload-dev/ftpsrv/releases/tag/v0.23):
 
-- Faster uploads of an empty file onto the internal SSD, using BFS preallocation (upstream pull request [#34](https://github.com/ps5-payload-dev/ftpsrv/pull/34) by [owendswang](https://github.com/owendswang)), resolved at runtime so a missing export does not stop the server from starting.
+- Faster uploads onto the internal SSD, using BFS preallocation (upstream pull request [#34](https://github.com/ps5-payload-dev/ftpsrv/pull/34) by [owendswang](https://github.com/owendswang)), resolved at runtime so a missing export does not stop the server from starting. Offset-zero `STOR` uses that path for a new file and for an overwrite.
 - Durable internal-SSD writes: `STOR` and `APPE` flush the file and its parent directory, and `RNTO` flushes the directories it changes. A directory flush the filesystem rejects is still reported as success; see [docs/fork-changes.md](docs/fork-changes.md).
-- A running `ftpsrv.elf` exits on `SIGTERM` when a replacement copy starts. A transfer still in progress can be cut off. The replacement takes over without a reboot.
-- PS5 builds from the [`Dockerfile`](Dockerfile), which pins the payload SDK. Releases are tagged `v<upstream>-nefarius.N`. The banner includes the compile time, so two builds are not byte-for-byte identical.
+- A running `ftpsrv.elf` stops on `SIGTERM` when a replacement copy starts, wakes idle sessions, and waits briefly for in-flight transfers. The replacement takes over without a reboot.
+- Bounded control lines, normalized paths, `SIZE`/`MLST`/`MDTM`/`EPSV`, and host ASan plus protocol tests.
+- PS5 builds from the [`Dockerfile`](Dockerfile), which pins the payload SDK and compiles with `-O2`. Releases are tagged `v<upstream>-nefarius.N`. The banner includes the compile time, so two builds are not byte-for-byte identical.
 
 Details are in [docs/fork-changes.md](docs/fork-changes.md).
 
@@ -47,7 +48,7 @@ docker buildx build \
   --output type=local,dest=dist .
 ```
 
-`dist/` then contains `ftpsrv-ps5.elf`, `ftpsrv-ps5-install.elf`, and `SHA256SUMS`. The image pins [ps5-payload-sdk](https://github.com/ps5-payload-dev/sdk) `v0.45` and checks its archive hash. Host SDK and Linux builds, and the untested PS4 makefile, are described in [docs/building.md](docs/building.md).
+`dist/` then contains `ftpsrv-ps5.elf`, `ftpsrv-ps5-install.elf`, and `SHA256SUMS`. The image pins [ps5-payload-sdk](https://github.com/ps5-payload-dev/sdk) `v0.45` and checks its archive hash. Host SDK and Linux builds, the host test suite (`make -f Makefile.linux check`), and the untested PS4 makefile, are described in [docs/building.md](docs/building.md).
 
 ## Clients and custom commands
 
@@ -55,7 +56,7 @@ Tested clients include gFTP, FileZilla, curl, and Thunar. These commands are spe
 
 - `KILL` stops the server.
 - `MTRW` remounts `/preinst`, `/system`, and `/system_ex` writable.
-- `SELF` toggles on-the-fly SELF-to-ELF decryption for that connection. It is on by default.
+- `SELF` toggles on-the-fly SELF-to-ELF decryption for that connection. It is on by default. `SELF ON` and `SELF OFF` set the mode.
 - `CHMOD <MODE> <PATH>` sets permission bits. `MODE` is octal.
 
 Decryption is already on for a new connection. `-Q SELF` toggles it off, so this download keeps the original SELF:

@@ -1,14 +1,6 @@
 name: PS4
 
 on:
-  push:
-    paths-ignore:
-      - "**/*.md"
-      - "**/*.txt"
-  pull_request:
-    paths-ignore:
-      - "**/*.md"
-      - "**/*.txt"
   workflow_dispatch:
 
 jobs:
@@ -43,24 +35,3 @@ jobs:
         name: Payload
         path: ftpsrv-ps4.elf
         if-no-files-found: error
-
-  release:
-    needs: build
-    permissions:
-      contents: write
-
-    if: startsWith(github.ref, 'refs/tags/')
-    runs-on: ubuntu-24.04
-    steps:
-      - name: Download artifacts
-        uses: actions/download-artifact@v4
-        with:
-          name: Payload
-          path: .
-
-      - name: Create GitHub Release (pre-release)
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ github.ref_name }}
-          prerelease: true
-          files: ftpsrv-ps4.elf
