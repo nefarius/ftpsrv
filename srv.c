@@ -51,7 +51,26 @@ static int bind_loopback = 0;
 static int banner_printed = 0;
 static pthread_mutex_t client_mutex = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t client_cond = PTHREAD_COND_INITIALIZER;
+static pthread_once_t client_cond_once = PTHREAD_ONCE_INIT;
+static clockid_t client_cond_clock = CLOCK_REALTIME;
 static int client_count = 0;
+
+
+static void
+ftp_client_cond_init(void) {
+  pthread_condattr_t attr;
+
+  if(pthread_condattr_init(&attr) != 0) {
+    return;
+  }
+#ifdef CLOCK_MONOTONIC
+  if(pthread_condattr_setclock(&attr, CLOCK_MONOTONIC) == 0 &&
+     pthread_cond_init(&client_cond, &attr) == 0) {
+    client_cond_clock = CLOCK_MONOTONIC;
+  }
+#endif
+  pthread_condattr_destroy(&attr);
+}
 
 
 int
@@ -112,6 +131,7 @@ ftp_set_bind_loopback(int enable) {
 
 static void
 ftp_client_remove(void) {
+  pthread_once(&client_cond_once, ftp_client_cond_init);
   pthread_mutex_lock(&client_mutex);
   if(client_count > 0) {
     client_count--;
@@ -121,41 +141,31 @@ ftp_client_remove(void) {
 }
 
 
-static long long
-ftp_monotonic_ms(void) {
-  struct timespec ts;
-
-  if(clock_gettime(CLOCK_MONOTONIC, &ts) != 0) {
-    return 0;
-  }
-  return (long long)ts.tv_sec * 1000LL + ts.tv_nsec / 1000000LL;
-}
-
-
 int
 ftp_drain_clients(int timeout_ms) {
-  long long deadline = ftp_monotonic_ms() + timeout_ms;
+  struct timespec ts;
+  int rc = 0;
+
+  pthread_once(&client_cond_once, ftp_client_cond_init);
+  if(timeout_ms < 0) {
+    timeout_ms = 0;
+  }
+  if(clock_gettime(client_cond_clock, &ts) != 0) {
+    return -1;
+  }
+  ts.tv_sec += timeout_ms / 1000;
+  ts.tv_nsec += (long)(timeout_ms % 1000) * 1000000L;
+  if(ts.tv_nsec >= 1000000000L) {
+    ts.tv_sec += 1;
+    ts.tv_nsec -= 1000000000L;
+  }
 
   pthread_mutex_lock(&client_mutex);
   while(client_count > 0) {
-    long long rem = deadline - ftp_monotonic_ms();
-    struct timespec ts;
-    long slice;
-
-    if(rem <= 0) {
+    rc = pthread_cond_timedwait(&client_cond, &client_mutex, &ts);
+    if(rc == ETIMEDOUT || (rc != 0 && rc != EINTR)) {
       break;
     }
-    slice = rem > 100 ? 100 : (long)rem;
-    if(clock_gettime(CLOCK_REALTIME, &ts) != 0) {
-      break;
-    }
-    ts.tv_sec += slice / 1000;
-    ts.tv_nsec += (slice % 1000) * 1000000L;
-    if(ts.tv_nsec >= 1000000000L) {
-      ts.tv_sec += 1;
-      ts.tv_nsec -= 1000000000L;
-    }
-    pthread_cond_timedwait(&client_cond, &client_mutex, &ts);
   }
   pthread_mutex_unlock(&client_mutex);
   return client_count == 0 ? 0 : -1;
