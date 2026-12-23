@@ -3,6 +3,7 @@
 #include "io.h"
 #include "self.h"
 #include "sha256.h"
+#include "srv.h"
 
 #include <elf.h>
 #include <errno.h>
@@ -243,6 +244,21 @@ test_sha256(void) {
   CHECK(!memcmp(hash, expect, sizeof(expect)), "sha256(\"abc\") matches the FIPS vector");
 }
 
+static void
+test_poll_and_drain(void) {
+  ftp_env_t env;
+  char line[64];
+
+  memset(&env, 0, sizeof(env));
+  env.active_fd = 9999; /* invalid fd -> POLLNVAL */
+  env.data_fd = -1;
+  env.passive_fd = -1;
+  CHECK(ftp_readline(&env, line, sizeof(line)) == -1,
+	"ftp_readline fails cleanly on POLLNVAL instead of spinning");
+  CHECK(ftp_drain_clients(100) == 0,
+	"ftp_drain_clients returns 0 immediately when no clients are active");
+}
+
 int
 main(void) {
   printf("path\n");
@@ -257,6 +273,8 @@ main(void) {
   test_self();
   printf("sha256\n");
   test_sha256();
+  printf("poll_and_drain\n");
+  test_poll_and_drain();
 
   if(g_fails) {
     printf("%d check(s) failed\n", g_fails);

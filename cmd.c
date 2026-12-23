@@ -156,15 +156,23 @@ ftp_set_data_timeouts(int fd) {
 
 static int
 ftp_wait_fd(int fd, short events, int timeout_ms) {
-  struct pollfd pfd;
+  struct pollfd pfds[2];
+  nfds_t nfds = 1;
+  int stop_fd = ftp_stop_fd();
   int rc;
 
-  pfd.fd = fd;
-  pfd.events = events;
-  pfd.revents = 0;
+  pfds[0].fd = fd;
+  pfds[0].events = events;
+  pfds[0].revents = 0;
+  if(stop_fd >= 0) {
+    pfds[1].fd = stop_fd;
+    pfds[1].events = POLLIN;
+    pfds[1].revents = 0;
+    nfds = 2;
+  }
 
-  while(1) {
-    rc = poll(&pfd, 1, timeout_ms);
+  while(!ftp_stop_requested()) {
+    rc = poll(pfds, nfds, timeout_ms);
     if(rc < 0) {
       if(errno == EINTR) {
 	continue;
@@ -175,12 +183,20 @@ ftp_wait_fd(int fd, short events, int timeout_ms) {
       errno = ETIMEDOUT;
       return -1;
     }
-    if(pfd.revents & (POLLERR | POLLHUP | POLLNVAL)) {
+    if(nfds == 2 && (pfds[1].revents & (POLLIN | POLLHUP | POLLERR))) {
+      errno = EINTR;
+      return -1;
+    }
+    if(pfds[0].revents & (POLLERR | POLLHUP | POLLNVAL)) {
       errno = ECONNRESET;
       return -1;
     }
-    return 0;
+    if(pfds[0].revents & events) {
+      return 0;
+    }
   }
+  errno = EINTR;
+  return -1;
 }
 
 
