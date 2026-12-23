@@ -42,6 +42,7 @@ along with this program; see the file COPYING. If not, see
 
 #define FTP_MAX_CLIENTS 32
 #define FTP_CTRL_IDLE_MS 300000
+#define FTP_CTRL_SNDTIMEO_SEC 30
 #define FTP_CLIENT_DRAIN_MS 4000
 
 static int stop_pipe[2] = {-1, -1};
@@ -120,27 +121,41 @@ ftp_client_remove(void) {
 }
 
 
+static long long
+ftp_monotonic_ms(void) {
+  struct timespec ts;
+
+  if(clock_gettime(CLOCK_MONOTONIC, &ts) != 0) {
+    return 0;
+  }
+  return (long long)ts.tv_sec * 1000LL + ts.tv_nsec / 1000000LL;
+}
+
+
 int
 ftp_drain_clients(int timeout_ms) {
-  struct timespec ts;
-  int rc = 0;
-
-  if(clock_gettime(CLOCK_REALTIME, &ts)) {
-    return -1;
-  }
-  ts.tv_sec += timeout_ms / 1000;
-  ts.tv_nsec += (long)(timeout_ms % 1000) * 1000000L;
-  if(ts.tv_nsec >= 1000000000L) {
-    ts.tv_sec += 1;
-    ts.tv_nsec -= 1000000000L;
-  }
+  long long deadline = ftp_monotonic_ms() + timeout_ms;
 
   pthread_mutex_lock(&client_mutex);
   while(client_count > 0) {
-    rc = pthread_cond_timedwait(&client_cond, &client_mutex, &ts);
-    if(rc) {
+    long long rem = deadline - ftp_monotonic_ms();
+    struct timespec ts;
+    long slice;
+
+    if(rem <= 0) {
       break;
     }
+    slice = rem > 100 ? 100 : (long)rem;
+    if(clock_gettime(CLOCK_REALTIME, &ts) != 0) {
+      break;
+    }
+    ts.tv_sec += slice / 1000;
+    ts.tv_nsec += (slice % 1000) * 1000000L;
+    if(ts.tv_nsec >= 1000000000L) {
+      ts.tv_sec += 1;
+      ts.tv_nsec -= 1000000000L;
+    }
+    pthread_cond_timedwait(&client_cond, &client_mutex, &ts);
   }
   pthread_mutex_unlock(&client_mutex);
   return client_count == 0 ? 0 : -1;
@@ -262,6 +277,10 @@ ftp_ctrl_fill(ftp_env_t *env) {
     }
     if(nfds == 2 && (pfds[1].revents & (POLLIN | POLLHUP | POLLERR))) {
       return 0;
+    }
+    if(pfds[0].revents & POLLNVAL) {
+      errno = EBADF;
+      return -1;
     }
     if(!(pfds[0].revents & (POLLIN | POLLHUP | POLLERR))) {
       continue;
@@ -419,6 +438,12 @@ ftp_thread(void *args) {
   opt = 1;
   if(setsockopt(env.active_fd, IPPROTO_TCP, TCP_NODELAY, &opt, sizeof(opt))) {
     FTP_LOG_PERROR("setsockopt");
+  }
+  {
+    struct timeval tv;
+    tv.tv_sec = FTP_CTRL_SNDTIMEO_SEC;
+    tv.tv_usec = 0;
+    setsockopt(env.active_fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
   }
 
   env.readbuf = NULL;
@@ -604,6 +629,11 @@ ftp_serve(uint16_t port, int notify_user) {
     }
 
     if(nfds == 2 && (pfds[1].revents & (POLLIN | POLLHUP | POLLERR))) {
+      break;
+    }
+
+    if(pfds[0].revents & (POLLERR | POLLHUP | POLLNVAL)) {
+      FTP_LOG_PUTS("listener socket error; rebinding");
       break;
     }
 
