@@ -7,6 +7,7 @@ import os
 import re
 import signal
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -125,6 +126,23 @@ def transfer_upload(ftp: Ftp, command: str, payload: bytes) -> None:
     expect(ftp.reply(), "226", command + " complete")
 
 
+def abort_listing(ftp: Ftp, command: str) -> None:
+    data_sock = ftp.pasv()
+    ftp.send(command)
+    expect(ftp.reply(), "150", command + " start")
+    ftp.sock.settimeout(0.5)
+    try:
+        ftp.sock.recv(16, socket.MSG_PEEK)
+        raise AssertionError(f"{command}: listing finished before the data socket stalled")
+    except socket.timeout:
+        pass
+    data_sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+    data_sock.close()
+    ftp.sock.settimeout(5)
+    expect(ftp.reply(), "426", command + " data abort")
+    expect(ftp.cmd("NOOP"), "200", "control session survives " + command + " abort")
+
+
 def main() -> int:
     if not ELF.exists():
         subprocess.check_call(["make", "-f", "Makefile.linux", "all"], cwd=ROOT)
@@ -154,7 +172,13 @@ def main() -> int:
         expect(ftp.cmd("SYST"), "215", "SYST")
         expect(ftp.cmd("NOOP"), "200", "NOOP")
         expect(ftp.cmd("TYPE I"), "200", "TYPE I")
+        expect(ftp.cmd("TYPE L"), "200", "TYPE L")
+        expect(ftp.cmd("TYPE l 8"), "200", "TYPE l 8")
         expect(ftp.cmd("TYPE X"), "501", "TYPE rejects invalid mode")
+        expect(ftp.cmd("SELF OFF"), "200", "SELF OFF")
+        expect(ftp.cmd("SELF ON"), "200", "SELF ON")
+        expect(ftp.cmd("SELF"), "200", "SELF toggle")
+        expect(ftp.cmd("SELF ON"), "200", "SELF ON restore")
         expect(ftp.cmd("OPTS UTF8 ON"), "200", "OPTS UTF8 ON")
         expect(ftp.cmd(f"CWD {work}"), "250", "CWD")
         expect(ftp.cmd("PWD"), "257", "PWD")
@@ -163,10 +187,22 @@ def main() -> int:
 
         listing = transfer_download(ftp, "MLSD").decode()
         check("hello.txt" in listing, "MLSD lists hello.txt")
+        check("type=cdir" in listing and " ." in listing, "MLSD marks . as cdir")
+        check("type=pdir" in listing and " .." in listing, "MLSD marks .. as pdir")
         listing = transfer_download(ftp, "MLSD dir").decode()
         check("type=" in listing, "MLSD accepts a path argument")
         listing = transfer_download(ftp, "LIST").decode()
         check("hello.txt" in listing, "LIST lists hello.txt")
+
+        bulk = work / "bulk"
+        bulk.mkdir()
+        # Long names push the listing past typical TCP send/receive buffers so an
+        # unread data socket stalls instead of absorbing the whole transfer.
+        pad = "n" * 180
+        for i in range(50000):
+            (bulk / f"{i:05d}-{pad}.txt").write_text("x")
+        abort_listing(ftp, "LIST bulk")
+        abort_listing(ftp, "MLSD bulk")
         expect(ftp.cmd("MLST hello.txt"), "250", "MLST")
         expect(ftp.cmd("MLST"), "250", "MLST without a path uses cwd")
         expect(ftp.cmd("MDTM hello.txt"), "213", "MDTM")
@@ -187,14 +223,14 @@ def main() -> int:
 
         expect(ftp.cmd("RNTO nowhere"), "503", "RNTO without RNFR")
         expect(ftp.cmd("RNFR uploaded.txt"), "350", "RNFR")
-        expect(ftp.cmd("RNTO renamed.txt"), "226", "RNTO")
+        expect(ftp.cmd("RNTO renamed.txt"), "250", "RNTO")
         expect(ftp.cmd("RNTO again.txt"), "503", "stale RNTO")
         check((work / "renamed.txt").exists(), "rename created renamed.txt")
 
-        expect(ftp.cmd("MKD nested"), "226", "MKD")
-        expect(ftp.cmd("RMD nested"), "226", "RMD")
+        expect(ftp.cmd("MKD nested"), "257", "MKD")
+        expect(ftp.cmd("RMD nested"), "250", "RMD")
         expect(ftp.cmd("CHMOD 644 renamed.txt"), "200", "CHMOD")
-        expect(ftp.cmd("DELE renamed.txt"), "226", "DELE")
+        expect(ftp.cmd("DELE renamed.txt"), "250", "DELE")
 
         data_sock = ftp.pasv()
         ftp.send("RETR dir")
