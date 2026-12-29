@@ -10,6 +10,8 @@ Control lines are read in bounded chunks and rejected with `500` when they excee
 
 The server advertises `SIZE`, `REST STREAM`, `UTF8`, `MLST`, `MDTM`, and `EPSV` in addition to `MLSD`, `KILL`, `MTRW`, and `SELF`. `MLSD` accepts an optional path. `SELF ON` and `SELF OFF` set the mode; a bare `SELF` still toggles it.
 
+`DELE`, `RMD`, and `RNTO` reply `250`. `MKD` replies `257` with the created path. `SELF` replies `200`. `MLSD` marks `.` as `cdir` and `..` as `pdir`. A failed `LIST` or `MLSD` data write replies `426` and keeps the control session. `TYPE L` is accepted as binary.
+
 A failed SELF open no longer reports `SIZE_MAX`. `SIZE` rejects a non-regular file.
 
 ## Internal SSD uploads

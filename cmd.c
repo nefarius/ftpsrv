@@ -755,7 +755,7 @@ ftp_cmd_DELE(ftp_env_t *env, const char* arg) {
     return ftp_perror(env);
   }
 
-  return ftp_active_printf(env, "226 File deleted\r\n");
+  return ftp_active_printf(env, "250 File deleted\r\n");
 }
 
 
@@ -916,7 +916,9 @@ ftp_list_dir(ftp_env_t *env, const char *dirpath, int machine) {
     if(machine) {
       strftime(timebuf, sizeof(timebuf), "%Y%m%d%H%M%S", &tm);
       linelen = snprintf(line, sizeof(line), "type=%s;size=%llu;modify=%s; %s\r\n",
-			 S_ISDIR(statbuf.st_mode) ? "dir" : "file",
+			 !strcmp(ent->d_name, ".")  ? "cdir" :
+			 !strcmp(ent->d_name, "..") ? "pdir" :
+			 S_ISDIR(statbuf.st_mode)   ? "dir"  : "file",
 			 (unsigned long long)statbuf.st_size, timebuf, ent->d_name);
     } else {
       ftp_mode_string(statbuf.st_mode, modebuf);
@@ -931,7 +933,7 @@ ftp_list_dir(ftp_env_t *env, const char *dirpath, int machine) {
       ftp_data_close(env);
       free(batch);
       closedir(dir);
-      return -1;
+      return ftp_active_printf(env, "426 Connection closed; transfer aborted\r\n");
     }
   }
 
@@ -939,7 +941,7 @@ ftp_list_dir(ftp_env_t *env, const char *dirpath, int machine) {
     ftp_data_close(env);
     free(batch);
     closedir(dir);
-    return -1;
+    return ftp_active_printf(env, "426 Connection closed; transfer aborted\r\n");
   }
 
   free(batch);
@@ -996,7 +998,7 @@ ftp_cmd_MKD(ftp_env_t *env, const char* arg) {
     return ftp_perror(env);
   }
 
-  return ftp_active_printf(env, "226 Directory created\r\n");
+  return ftp_active_printf(env, "257 \"%s\" directory created\r\n", pathbuf);
 }
 
 
@@ -1401,7 +1403,7 @@ ftp_cmd_RMD(ftp_env_t *env, const char* arg) {
     return ftp_perror(env);
   }
 
-  return ftp_active_printf(env, "226 Directory deleted\r\n");
+  return ftp_active_printf(env, "250 Directory deleted\r\n");
 }
 
 
@@ -1469,7 +1471,7 @@ ftp_cmd_RNTO(ftp_env_t *env, const char* arg) {
   }
 #endif
 
-  return ftp_active_printf(env, "226 Path renamed\r\n");
+  return ftp_active_printf(env, "250 Path renamed\r\n");
 }
 
 
@@ -1791,7 +1793,7 @@ ftp_cmd_SYST(ftp_env_t *env, const char* arg) {
 
 
 /**
- * Sets the transfer mode (ASCII or Binary).
+ * Sets the transfer mode (ASCII, Binary, or Local 8-bit).
  **/
 int
 ftp_cmd_TYPE(ftp_env_t *env, const char* arg) {
@@ -1802,11 +1804,11 @@ ftp_cmd_TYPE(ftp_env_t *env, const char* arg) {
   }
 
   type = (char)toupper((unsigned char)arg[0]);
-  if((type != 'A' && type != 'I') || (arg[1] && arg[1] != ' ')) {
+  if((type != 'A' && type != 'I' && type != 'L') || (arg[1] && arg[1] != ' ')) {
     return ftp_active_printf(env, "501 Invalid argument to TYPE\r\n");
   }
 
-  env->type = type;
+  env->type = (type == 'L') ? 'I' : type;
   return ftp_active_printf(env, "200 Type set to %c\r\n", env->type);
 }
 
@@ -1861,9 +1863,9 @@ ftp_cmd_SELF(ftp_env_t *env, const char* arg) {
   }
 
   if(env->self2elf) {
-    return ftp_active_printf(env, "226 SELF transfer mode enabled\r\n");
+    return ftp_active_printf(env, "200 SELF transfer mode enabled\r\n");
   } else {
-    return ftp_active_printf(env, "226 SELF transfer mode disabled\r\n");
+    return ftp_active_printf(env, "200 SELF transfer mode disabled\r\n");
   }
 }
 

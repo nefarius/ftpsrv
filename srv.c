@@ -657,6 +657,18 @@ ftp_serve(uint16_t port, int notify_user) {
         continue;
       }
       FTP_LOG_PERROR("accept");
+      if(errno == EMFILE || errno == ENFILE || errno == ENOBUFS || errno == ENOMEM) {
+	if(stop_pipe[0] >= 0) {
+	  struct pollfd pfd;
+	  pfd.fd = stop_pipe[0];
+	  pfd.events = POLLIN;
+	  pfd.revents = 0;
+	  poll(&pfd, 1, 1000);
+	} else {
+	  sleep(1);
+	}
+	continue;
+      }
       break;
     }
 
