@@ -196,8 +196,11 @@ def main() -> int:
 
         bulk = work / "bulk"
         bulk.mkdir()
-        for i in range(20000):
-            (bulk / f"f{i:05d}.txt").write_text("x")
+        # Long names push the listing past typical TCP send/receive buffers so an
+        # unread data socket stalls instead of absorbing the whole transfer.
+        pad = "n" * 180
+        for i in range(50000):
+            (bulk / f"{i:05d}-{pad}.txt").write_text("x")
         abort_listing(ftp, "LIST bulk")
         abort_listing(ftp, "MLSD bulk")
         expect(ftp.cmd("MLST hello.txt"), "250", "MLST")
